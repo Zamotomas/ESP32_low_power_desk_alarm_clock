@@ -1,4 +1,6 @@
 #include <Arduino.h>
+#include <ctype.h>
+#include <math.h>
 #include <Wire.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -85,27 +87,136 @@ bool syncSystemTimeFromRtc() {
   return true;
 }
 
-// ---------------- Alarm (30 s or button) ----------------
+// ---------------- Alarm RTTTL (30 s or button) ----------------
+static int rtttlNoteFreq(char note, int octave, bool sharp) {
+  int semitone = 0;
+  switch (note) {
+    case 'c': semitone = 0;  break;
+    case 'd': semitone = 2;  break;
+    case 'e': semitone = 4;  break;
+    case 'f': semitone = 5;  break;
+    case 'g': semitone = 7;  break;
+    case 'a': semitone = 9;  break;
+    case 'b':
+    case 'h': semitone = 11; break;
+    default:  return 0;
+  }
+  if (sharp) semitone++;
+  int midi = (octave + 1) * 12 + semitone;
+  // A4 = 440 Hz (MIDI 69)
+  double freq = 440.0 * pow(2.0, (midi - 69) / 12.0);
+  return static_cast<int>(freq + 0.5);
+}
+
+static bool playRtttlOnce(const char* p, uint8_t buzzerPin, int stopPin, unsigned long deadlineMs) {
+  if (!p || !*p) return false;
+
+  int defaultDur = 4;
+  int defaultOct = 6;
+  int bpm = 63;
+
+  // Nombre
+  while (*p && *p != ':') p++;
+  if (*p == ':') p++;
+
+  // Cabecera: d=...,o=...,b=...
+  while (*p && *p != ':') {
+    while (*p == ' ' || *p == ',') p++;
+    if (*p == 'd' && *(p + 1) == '=') {
+      p += 2;
+      int v = 0;
+      while (isdigit(*p)) { v = v * 10 + (*p - '0'); p++; }
+      if (v > 0) defaultDur = v;
+    } else if (*p == 'o' && *(p + 1) == '=') {
+      p += 2;
+      int v = 0;
+      while (isdigit(*p)) { v = v * 10 + (*p - '0'); p++; }
+      if (v >= 3 && v <= 8) defaultOct = v;
+    } else if (*p == 'b' && *(p + 1) == '=') {
+      p += 2;
+      int v = 0;
+      while (isdigit(*p)) { v = v * 10 + (*p - '0'); p++; }
+      if (v > 0) bpm = v;
+    } else {
+      p++;
+    }
+  }
+  if (*p == ':') p++;
+
+  unsigned long wholenote = (60UL * 1000UL * 4UL) / static_cast<unsigned long>(bpm);
+
+  // Notas
+  while (*p) {
+    if (millis() >= deadlineMs || digitalRead(stopPin) == LOW) {
+      noTone(buzzerPin);
+      return true;
+    }
+    while (*p == ',' || *p == ' ') p++;
+    if (!*p) break;
+
+    int num = 0;
+    while (isdigit(*p)) { num = num * 10 + (*p - '0'); p++; }
+    unsigned long duration = (num > 0) ? (wholenote / static_cast<unsigned long>(num))
+                                       : (wholenote / static_cast<unsigned long>(defaultDur));
+
+    char note = tolower(*p);
+    if (*p) p++;
+
+    bool sharp = false;
+    if (*p == '#') { sharp = true; p++; }
+
+    if (*p == '.') {
+      duration = (duration * 3UL) / 2UL;
+      p++;
+    }
+
+    int scale = defaultOct;
+    if (isdigit(*p)) {
+      scale = *p - '0';
+      p++;
+    }
+
+    if (*p == '.') {
+      duration = (duration * 3UL) / 2UL;
+      p++;
+    }
+
+    int freq = (note == 'p') ? 0 : rtttlNoteFreq(note, scale, sharp);
+    if (freq > 0) {
+      tone(buzzerPin, freq);
+    } else {
+      noTone(buzzerPin);
+    }
+
+    unsigned long noteEnd = millis() + duration;
+    while (millis() < noteEnd) {
+      if (millis() >= deadlineMs || digitalRead(stopPin) == LOW) {
+        noTone(buzzerPin);
+        return true;
+      }
+      delay(10);
+    }
+    noTone(buzzerPin);
+
+    while (*p && *p != ',') p++;
+  }
+
+  noTone(buzzerPin);
+  return false;
+}
+
 void playRandomMelody30s(uint8_t buzzerPin, int stopPin) {
   if (MELODY_COUNT == 0) return;
 
   size_t idx = static_cast<size_t>(random(0, static_cast<long>(MELODY_COUNT)));
-  const MelodyEntry& m = MELODY_REGISTRY[idx];
-  unsigned long start = millis();
+  const char* rtttl = MELODY_REGISTRY[idx].rtttl;
+  unsigned long deadline = millis() + 30000UL;
 
-  while (millis() - start < 30000UL) {
-    for (size_t i = 0; i < m.count; i++) {
-      if (digitalRead(stopPin) == LOW || millis() - start >= 30000UL) {
-        noTone(buzzerPin);
-        return;
-      }
-      if (m.steps[i].freq > 0) {
-        tone(buzzerPin, m.steps[i].freq);
-      } else {
-        noTone(buzzerPin);
-      }
-      delay(m.steps[i].ms);
-    }
+  while (millis() < deadline) {
+    if (digitalRead(stopPin) == LOW) break;
+    bool stopped = playRtttlOnce(rtttl, buzzerPin, stopPin, deadline);
+    if (stopped) break;
+    delay(120);
   }
   noTone(buzzerPin);
 }
