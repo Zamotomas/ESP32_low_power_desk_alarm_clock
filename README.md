@@ -55,9 +55,9 @@ esp32-pcf8563-clock/
 * `DHT sensor library` (and `Adafruit Unified Sensor`)
 
 
-3. Install `PCF8563_Library` (`lewisxhe/PCF8563_Library`) via **Sketch -> Include Library -> Add .ZIP Library...**.
+3. Install `PCF8563_Library`[link to Library](https://github.com/lewisxhe/PCF8563_Library/releases) (`lewisxhe/PCF8563_Library`) via **Sketch -> Include Library -> Add .ZIP Library...**.
 4. Set `WIFI_SSID`, `WIFI_PASS`, and `TZ_FALLBACK_POSIX` in `esp32-pcf8563-clock.ino`.
-5. Add or remove melody headers in `melodies/` and update `melodies/melodies_registry.h`.
+5. Add or remove melody headers in `melodies/` and update `melodies/melodies_registry.h`(opcional).
 6. Select your ESP32 board and upload `esp32-pcf8563-clock.ino`.
 
 ```
